@@ -1,0 +1,9 @@
+[Unit]
+Description=WordPress administrator security monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flock -n /run/wp-admin-monitor.lock /usr/bin/python3 /opt/wp-admin-monitor/wp_admin_monitor.py scan
+UMask=0077
