@@ -17,7 +17,7 @@ if [[ ! -f /opt/wp-admin-monitor/config.json || ! -f /etc/wp-admin-monitor/smtp.
   read -r -p 'Directorio de WordPress [/var/www/vhosts]: ' WP_ROOT
   WP_ROOT=${WP_ROOT:-/var/www/vhosts}
   [[ -d "$WP_ROOT" ]] || { echo 'El directorio no existe.' >&2; exit 1; }
-  read -r -p 'Correo que recibirá las alertas: ' ALERT_EMAIL
+  read -r -p 'Correos de destino separados por comas: ' ALERT_EMAIL
   read -r -p 'Servidor SMTP: ' SMTP_HOST
   read -r -p 'Puerto SMTP [587]: ' SMTP_PORT
   SMTP_PORT=${SMTP_PORT:-587}
@@ -40,6 +40,10 @@ PY
 else
   echo 'Se conserva la configuración existente.'
 fi
+if [[ ! -s /etc/wp-admin-monitor/server-ip ]]; then
+  read -r -p 'IP del servidor para los avisos: ' SERVER_IP
+  python3 -c 'import ipaddress,sys; print(ipaddress.ip_address(sys.argv[1]))' "$SERVER_IP" > /etc/wp-admin-monitor/server-ip
+fi
 install -m 644 "$SOURCE_DIR/wp-admin-monitor.service" /etc/systemd/system/wp-admin-monitor.service
 install -m 644 "$SOURCE_DIR/wp-admin-monitor.timer" /etc/systemd/system/wp-admin-monitor.timer
 systemctl daemon-reload
@@ -47,5 +51,13 @@ if [[ ! -f /var/lib/wp-admin-monitor/state.json ]]; then
   /usr/bin/flock -n /run/wp-admin-monitor.lock /usr/bin/python3 /opt/wp-admin-monitor/wp_admin_monitor.py baseline
 fi
 systemctl enable --now wp-admin-monitor.timer
+if [[ ${1:-} == --files ]]; then
+  install -d -m 700 /opt/file-security-monitor /var/lib/file-security-monitor
+  install -m 700 "$SOURCE_DIR/monitor.py" "$SOURCE_DIR/mailer.py" /opt/file-security-monitor/
+  install -m 644 "$SOURCE_DIR/file-security-monitor.service" "$SOURCE_DIR/file-security-monitor.timer" /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl start file-security-monitor.service
+  systemctl enable --now file-security-monitor.timer
+fi
 systemctl list-timers --all wp-admin-monitor.timer --no-pager
 echo 'Instalado. Compruebe el estado y envíe una prueba según el README.'

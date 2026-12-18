@@ -5,5 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+Nice=19
+IOSchedulingClass=idle
 ExecStart=/usr/bin/flock -n /run/wp-admin-monitor.lock /usr/bin/python3 /opt/wp-admin-monitor/wp_admin_monitor.py scan
 UMask=0077

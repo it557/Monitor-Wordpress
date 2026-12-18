@@ -120,7 +120,6 @@ def find_wp_config(root):
 
 
 def decode_php_quoted(raw, quote):
-    # Decode only the small escape subset needed by common wp-config.php literals.
     if quote == "'":
         return raw.replace("\\\\", "\\").replace("\\'", "'")
     out = ""
@@ -210,7 +209,6 @@ def make_client_file(db):
     os.close(fd)
     os.chmod(path, 0o600)
 
-    # MySQL option files accept quoted values. Escape backslash and double quotes.
     def esc(v):
         return str(v).replace("\\", "\\\\").replace('"', '\\"')
 
@@ -264,7 +262,6 @@ def run_sql(db, sql):
 
 
 def sql_literal(value):
-    # Table prefixes are validated separately. This is only for a string value.
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
@@ -280,7 +277,6 @@ def decode_hex(value):
 def get_admins(db):
     p = db["table_prefix"]
     cap_key = p + "capabilities"
-    # READ ONLY is explicit. The query only reads the two user tables.
     sql = f"""
 START TRANSACTION READ ONLY;
 SELECT u.ID, HEX(u.user_login), HEX(u.user_email), HEX(u.user_pass)
@@ -312,7 +308,6 @@ COMMIT;
 
 def get_super_admins(db):
     p = db["table_prefix"]
-    # Multisite only. If the sitemeta table does not exist, return [].
     check_sql = f"SHOW TABLES LIKE {sql_literal(p + 'sitemeta')};"
     try:
         exists = run_sql(db, check_sql).strip()
@@ -332,7 +327,6 @@ COMMIT;
     if not raw:
         return []
     serialized = decode_hex(raw[0])
-    # Extract serialized PHP string values. This is enough for the username array.
     names = re.findall(r's:\d+:"(.*?)";', serialized)
     return sorted(set(names))
 
@@ -352,7 +346,6 @@ def site_key(root):
 
 
 def get_installed_plugins(root):
-    """List standard WordPress plugins by their relative main-file path."""
     folder = root / "wp-content" / "plugins"
     if not folder.exists():
         return []
@@ -460,6 +453,20 @@ def load_smtp_config():
     return values
 
 
+def server_header(body):
+    import ipaddress
+    try:
+        with open('/etc/wp-admin-monitor/server-ip', encoding='ascii') as f:
+            address = str(ipaddress.ip_address(f.read(80).strip()))
+    except (OSError, ValueError):
+        address = 'sin configurar'
+    server = 'Servidor: ' + HOSTNAME
+    header = server + '\nDirección IP: ' + address
+    if server in body.splitlines():
+        return body.replace(server, header, 1)
+    return header + '\n\n' + body
+
+
 def send_email(subject, body):
     cfg = load_smtp_config()
     host = cfg["SMTP_HOST"]
@@ -467,13 +474,15 @@ def send_email(subject, body):
     user = cfg["SMTP_USER"]
     password = cfg["SMTP_PASSWORD"]
     sender = cfg["SMTP_FROM"]
-    recipient = cfg.get("SMTP_TO") or EMAIL_TO
+    recipients = [value.strip() for value in (cfg.get("SMTP_TO") or EMAIL_TO).split(",") if value.strip()]
+    if not recipients:
+        raise ValueError("No hay destinatarios SMTP")
 
     msg = EmailMessage()
     msg["From"] = f"WordPress Security Monitor <{sender}>"
-    msg["To"] = recipient
+    msg["To"] = ", ".join(recipients)
     msg["Subject"] = subject
-    msg.set_content(body, charset="utf-8")
+    msg.set_content(server_header(body), charset="utf-8")
 
     timeout = 20
     use_ssl = cfg.get("SMTP_SSL", "").strip().lower() in ("1", "yes", "true", "on") or port == 465
@@ -483,7 +492,8 @@ def send_email(subject, body):
     if use_ssl:
         with smtplib.SMTP_SSL(host, port, timeout=timeout, context=context) as smtp:
             smtp.login(user, password)
-            smtp.send_message(msg, from_addr=sender, to_addrs=[recipient])
+            if smtp.send_message(msg, from_addr=sender, to_addrs=recipients):
+                raise RuntimeError("SMTP rechazó algún destinatario")
     else:
         with smtplib.SMTP(host, port, timeout=timeout) as smtp:
             smtp.ehlo()
@@ -491,7 +501,8 @@ def send_email(subject, body):
                 smtp.starttls(context=context)
                 smtp.ehlo()
             smtp.login(user, password)
-            smtp.send_message(msg, from_addr=sender, to_addrs=[recipient])
+            if smtp.send_message(msg, from_addr=sender, to_addrs=recipients):
+                raise RuntimeError("SMTP rechazó algún destinatario")
 
 
 def build_report(events, scan_failures, total_sites, ok_sites):
@@ -604,8 +615,6 @@ def do_scan(baseline=False):
                 })
         time.sleep(SLEEP_BETWEEN)
 
-    # Do not infer a security event from a missing filesystem path. Keep old state.
-    # This avoids false positives when subscriptions are disabled or mounts are unavailable.
 
     summary = {
         "detected": total,

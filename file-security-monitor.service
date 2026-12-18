@@ -1,0 +1,12 @@
+[Unit]
+Description=File security monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+MemoryHigh=256M
+UMask=0077
+ExecStart=/usr/bin/flock -n /run/file-security-monitor.lock /usr/bin/python3 /opt/file-security-monitor/monitor.py

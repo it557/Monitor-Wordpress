@@ -43,3 +43,25 @@ La configuración está en `/opt/wp-admin-monitor/config.json` y `/etc/wp-admin-
 El monitor comprueba el estado en el momento del escaneo. Una cuenta creada y eliminada entre dos escaneos puede pasar inadvertida. La frecuencia se ajusta en el archivo systemd del temporizador. El monitor no elimina usuarios ni analiza archivos maliciosos. En instalaciones duplicadas o copias dentro de la ruta buscada pueden aparecer varios resultados para una misma base de datos. Se recomienda revisar periódicamente los errores y la lista de sitios detectados.
 
 La detección de plugins cubre la ruta estándar `wp-content/plugins`. Las rutas de contenido personalizadas, los mu-plugins y los plugins instalados y eliminados entre escaneos quedan fuera de esta comprobación. Cambiar la ruta del archivo principal de un plugin puede generar un aviso como nueva instalación.
+
+## Monitor de archivos opcional
+
+Para instalar o actualizar los dos monitores en Plesk, ejecute `sudo bash install.sh --files`. Sin esa opción solo se instala o actualiza el de WordPress. Escriba los destinatarios separados por comas. La IP que aparecerá debajo del nombre del servidor se guarda en `/etc/wp-admin-monitor/server-ip`. Revísela si cambia de servidor.
+
+El monitor de archivos usa el mismo SMTP. La primera ejecución crea la referencia en `/var/lib/file-security-monitor/state.sqlite3`. Las siguientes comparan archivos cada tres horas, a partir de las 00:15, con prioridad baja de CPU y disco. El límite de memoria de 256 MiB es flexible. Puede consultar el registro con `sudo journalctl -u file-security-monitor.service`.
+
+La ruta web predeterminada de este segundo monitor es `/var/www/vhosts`, independiente del directorio de búsqueda de WordPress. También revisa las carpetas cron de /etc, /etc/systemd/system y /usr/local/bin y sbin. Para cambiar el conjunto completo defina `WP_FILE_MONITOR_ROOTS` en la unidad de systemd con rutas separadas por dos puntos antes de crear la referencia.
+
+### Qué genera avisos
+
+- Archivos nuevos o modificados de PHP, scripts y configuraciones seleccionadas. Comprueba SHA-256 incluso si se conservaron el tamaño y la fecha. Las actualizaciones de plugins solo se silencian para archivos ordinarios que coinciden con la suma oficial al cambiar la versión. La consulta a WordPress.org transmite el identificador y la versión del plugin.
+- Imágenes nuevas o con metadatos modificados en uploads y cache cuando se detectan patrones de PHP sospechosos al principio o al final.
+- Errores de lectura o de ejecución. Si el envío de una alerta falla, el monitor de archivos revierte la transacción para volver a intentarlo.
+
+### Filtros para cambios rutinarios
+
+Solo se aplican a modificaciones de archivos existentes en las rutas previstas y con el plugin presente. En wflogs se reconoce la cabecera protegida de config-livewaf.php, config-synced.php, config-transient.php y attack-data.php. En rules.php se comprueba la estructura del PHP generado sin ejecutarlo, con un máximo de 2 MiB y al menos 500 reglas distintas. En WP Super Cache se comprueban el nombre meta-wp-cache con 32 dígitos hexadecimales, la cabecera de salida y los metadatos JSON de hasta 64 KiB sin etiquetas PHP adicionales. El registro recoge el número de cambios filtrados.
+
+Estos filtros reconocen formatos. No autentican al autor ni detectan todos los cambios de contenido dentro de una regla válida. Los archivos desconocidos siguen generando avisos. Un aviso requiere revisión y por sí solo no confirma una intrusión.
+
+El monitor omite enlaces simbólicos, algunas carpetas de desarrollo y la papelera. No avisa de eliminaciones ni garantiza detectar archivos transitorios entre escaneos. Revise la línea base inicial por separado. Ejecute `python3 -m unittest -v` para probar los filtros en carpetas temporales sin enviar correo.
