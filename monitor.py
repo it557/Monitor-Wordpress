@@ -82,6 +82,62 @@ def official_plugin_match(folder, version, path, value, cache):
     return cache[key].get(relative, {}).get('sha256') == value
 
 
+def routine_wesecur(path, value, exceptions):
+    p = Path(path)
+    if p.name not in ('wesecur-auditlog.php', 'wesecur-failedlogins.php'):
+        return False
+    if p.parts[-4:-1] != ('wp-content', 'uploads', 'wesecur-security'):
+        return False
+    if not (p.parents[2] / 'plugins/wesecur-security/wesecur.php').is_file():
+        return False
+    audit = p.name == 'wesecur-auditlog.php'
+    allowed = set(exceptions.get(str(p), []))
+    h = hashlib.sha256()
+    count = 0
+    with p.open('rb') as f:
+        header = f.read(18)
+        if header != b'<?php exit(0); ?>\n':
+            return False
+        h.update(header)
+        while True:
+            line = f.readline(1048577)
+            if not line:
+                break
+            if len(line) > 1048576 or b'<?' in line or b'?>' in line:
+                return False
+            h.update(line)
+            try:
+                entry = json.loads(line.decode('utf-8'))
+            except (ValueError, RecursionError):
+                key = hashlib.sha256(line).hexdigest()
+                if not audit or key not in allowed:
+                    return False
+                allowed.remove(key)
+                continue
+            if not isinstance(entry, dict):
+                return False
+            if audit:
+                if not {'type', 'time'}.issubset(entry):
+                    return False
+            elif count or not all(isinstance(v, dict) for v in entry.values()):
+                return False
+            count += 1
+    return count > 0 and h.hexdigest() == value
+
+
+def routine_twig(path, value, exceptions):
+    p = Path(path)
+    if p.parts[-7:-2] != ('sites', 'default', 'files', 'php', 'twig'):
+        return False
+    if not re.fullmatch(r'[a-f0-9]{13}_[\w.-]+\.html\.twig_[\w-]{25}', p.parent.name):
+        return False
+    if not (p.parents[6] / 'core/lib/Drupal.php').is_file():
+        return False
+    if p.name == '.htaccess':
+        return value == '4f62c1eb3b42589fccb318763f5012794152d667d159a930a90e5081b83fe1ef'
+    return bool(re.fullmatch(r'[\w-]{43}\.php', p.name) and value in exceptions.get(str(p.parent), []))
+
+
 def routine_cache(path, value):
     p = Path(path)
     if not re.fullmatch(r'meta-wp-cache-[a-f0-9]{32}\.php', p.name):
@@ -241,6 +297,8 @@ def scan():
     baseline = db.execute("SELECT value FROM meta WHERE key='baseline'").fetchone() is None
     events = []; total = 0; errors = []; examined = 0; packages = {}; official_cache = {}
     verified = {}
+    approvals = STATE.parent / 'verified-files.json'
+    exceptions = json.loads(approvals.read_text(encoding='utf-8')) if approvals.is_file() else {}
     filtered = 0
     fd, report_tmp = tempfile.mkstemp(prefix='file-monitor-', suffix='.tmp', dir=str(STATE.parent))
     report = os.fdopen(fd, 'w', encoding='utf-8')
@@ -274,8 +332,10 @@ def scan():
                     unusual = plugin_suspicious(rel, os.path.basename(path), Path(path).suffix.lower())
                     regular_update = bool(not baseline and changed and version and version != previous and not unusual and
                                           official_plugin_match(folder, version, path, value, official_cache))
-                if (changed and not baseline and prev and kind == 'file' and
-                        (routine_wordfence(path, value, verified) or routine_cache(path, value))):
+                if (changed and not baseline and kind == 'file' and
+                        (routine_twig(path, value, exceptions) or
+                         (prev and (routine_wordfence(path, value, verified) or routine_cache(path, value)
+                                    or routine_wesecur(path, value, exceptions))))):
                     filtered += 1
                 elif changed and not baseline and (kind == 'file' or suspicious) and not regular_update:
                     total += 1
@@ -307,7 +367,7 @@ def scan():
         db.execute("INSERT OR REPLACE INTO meta VALUES ('baseline',?)", (time.strftime('%Y-%m-%d %H:%M:%S%z'),))
         db.commit()
         if filtered:
-            print('Cambios de Wordfence y caché filtrados:', filtered)
+            print('Cambios rutinarios filtrados:', filtered)
         print(('Linea base creada' if baseline else 'Escaneo completo') + ': %d archivos; %d cambios' % (examined, total))
     except Exception:
         db.rollback(); raise

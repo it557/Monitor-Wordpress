@@ -7,3 +7,4 @@ state.json
 *.sqlite3*
 server-ip
 file-monitor-last-report.txt
+verified-files.json

@@ -28,6 +28,30 @@ class Filters(unittest.TestCase):
                     rules[:500] + b'?>'):
             self.assertFalse(m.generated_rules(bad))
 
+    def test_wesecur(self):
+        plugin = self.wp / 'plugins/wesecur-security/wesecur.php'
+        plugin.parent.mkdir()
+        plugin.touch()
+        p = self.wp / 'uploads/wesecur-security/wesecur-auditlog.php'
+        p.parent.mkdir(parents=True)
+        data = b'<?php exit(0); ?>\n{"type":"event","time":"now"}\n'
+        p.write_bytes(data)
+        self.assertTrue(m.routine_wesecur(p, m.digest(p), {}))
+        for extra in (b'<?php echo 1;', b'{}', b'bad json'):
+            p.write_bytes(data + extra)
+            self.assertFalse(m.routine_wesecur(p, m.digest(p), {}))
+
+    def test_twig(self):
+        core = self.root / 'core/lib/Drupal.php'
+        core.parent.mkdir(parents=True)
+        core.touch()
+        folder = self.root / 'sites/default/files/php/twig' / ('a'*13 + '_page.html.twig_' + 'b'*25)
+        p = folder / ('c'*43 + '.php')
+        approved = {str(folder): ['a'*64]}
+        self.assertTrue(m.routine_twig(p, 'a'*64, approved))
+        self.assertFalse(m.routine_twig(p, 'b'*64, approved))
+        self.assertFalse(m.routine_twig(folder / 'other.php', 'a'*64, approved))
+
     def test_scan(self):
         mail = self.root / 'dummy.py'
         mail.write_text("import datetime\nHOSTNAME='test'\nnow_local=datetime.datetime.now\n"

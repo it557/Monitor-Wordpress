@@ -65,3 +65,11 @@ Solo se aplican a modificaciones de archivos existentes en las rutas previstas y
 Estos filtros reconocen formatos. No autentican al autor ni detectan todos los cambios de contenido dentro de una regla válida. Los archivos desconocidos siguen generando avisos. Un aviso requiere revisión y por sí solo no confirma una intrusión.
 
 El monitor omite enlaces simbólicos, algunas carpetas de desarrollo y la papelera. No avisa de eliminaciones ni garantiza detectar archivos transitorios entre escaneos. Revise la línea base inicial por separado. Ejecute `python3 -m unittest -v` para probar los filtros en carpetas temporales sin enviar correo.
+
+### Drupal y WeSecur
+
+En Drupal se reconoce por SHA-256 el archivo de protección .htaccess conocido en directorios de caché Twig de sites/default. Para PHP compilado se exige una ruta de caché válida y una suma aprobada en ese directorio. Un cambio de plantilla o compilador puede requerir una nueva revisión.
+
+Para WeSecur se comprueban las modificaciones de los dos registros de auditoría e intentos de acceso, la presencia del plugin, la cabecera de salida y las entradas JSON. Se rechazan etiquetas PHP adicionales. Este filtro clasifica la escritura del registro y no evalúa los intentos de acceso.
+
+El archivo opcional verified-files.json junto al estado SQLite contiene un objeto JSON con rutas absolutas como claves y listas de SHA-256 revisados como valores. Para Twig la clave es el directorio compilado. Para una línea antigua de auditoría con JSON inválido es el archivo de registro y la suma incluye el salto de línea. Cada suma de línea solo se admite una vez por lectura. Mantenga este archivo en el servidor con permisos 0600 y propietario root. No apruebe automáticamente las sumas detectadas.
